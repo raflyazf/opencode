@@ -4,8 +4,12 @@ import clipboardy from "clipboardy"
 import { lazy } from "../../../../util/lazy.js"
 import { tmpdir } from "os"
 import path from "path"
-import type { CliRenderer } from "@opentui/core"
 
+/**
+ * Writes text to clipboard via OSC 52 escape sequence.
+ * This allows clipboard operations to work over SSH by having
+ * the terminal emulator handle the clipboard locally.
+ */
 function writeOsc52(text: string): void {
   if (!process.stdout.isTTY) return
   const base64 = Buffer.from(text).toString("base64")
@@ -15,108 +19,10 @@ function writeOsc52(text: string): void {
   process.stdout.write(sequence)
 }
 
-function hasLocalDisplay(): boolean {
-  const os = platform()
-  if (os === "darwin" || os === "win32") return true
-  if (process.env["DISPLAY"] || process.env["WAYLAND_DISPLAY"]) return true
-  return false
-}
-
-const UPLOAD_SCRIPT = `
-#!/bin/bash
-set -e
-outdir="$1"
-stty -echo 2>/dev/null || true
-printf '\\033]1337;RequestUpload=format=tgz\\007'
-read -r status
-if [ "$status" != "ok" ]; then
-  stty echo 2>/dev/null || true
-  exit 1
-fi
-base64_data=""
-while IFS= read -r -t 2 line || [ -n "$line" ]; do
-  base64_data="$base64_data$line"
-  if [ -z "$line" ]; then break; fi
-done
-stty echo 2>/dev/null || true
-if [ -z "$base64_data" ]; then
-  exit 1
-fi
-printf '%s' "$base64_data" | base64 -d | tar xzf - -C "$outdir" 2>/dev/null
-`
-
-async function itermUpload(
-  renderer: CliRenderer,
-): Promise<{ data: string; mime: string; filename?: string }[] | undefined> {
-  if (!process.stdout.isTTY || hasLocalDisplay()) return Promise.resolve(undefined)
-
-  const dir = path.join(tmpdir(), `opencode-upload-${Date.now()}`)
-  try {
-    const { mkdirSync } = await import("fs")
-    mkdirSync(dir, { recursive: true })
-
-    renderer.suspend()
-    renderer.currentRenderBuffer.clear()
-    const proc = Bun.spawn({
-      cmd: ["bash", "-c", UPLOAD_SCRIPT, "--", dir],
-      stdin: "inherit",
-      stdout: "inherit",
-      stderr: "ignore",
-    })
-    await proc.exited
-    renderer.currentRenderBuffer.clear()
-    renderer.resume()
-    renderer.requestRender()
-
-    if (proc.exitCode !== 0) return undefined
-
-    const results: { data: string; mime: string; filename?: string }[] = []
-    const { readdirSync } = await import("fs")
-    const scan = (base: string) => {
-      for (const entry of readdirSync(base, { withFileTypes: true })) {
-        const full = path.join(base, entry.name)
-        if (entry.isDirectory()) {
-          scan(full)
-          continue
-        }
-        const ext = entry.name.split(".").pop()?.toLowerCase()
-        const mime =
-          ext === "png"
-            ? "image/png"
-            : ext === "jpg" || ext === "jpeg"
-              ? "image/jpeg"
-              : ext === "gif"
-                ? "image/gif"
-                : ext === "webp"
-                  ? "image/webp"
-                  : ext === "bmp"
-                    ? "image/bmp"
-                    : ext === "svg"
-                      ? "image/svg+xml"
-                      : undefined
-        if (!mime) continue
-        const file = Bun.file(full)
-        const buf = new Uint8Array(file.size!)
-        const fd = require("fs").openSync(full, "r")
-        require("fs").readSync(fd, buf)
-        require("fs").closeSync(fd)
-        results.push({ data: Buffer.from(buf).toString("base64"), mime, filename: entry.name })
-      }
-    }
-    scan(dir)
-    return results.length > 0 ? results : undefined
-  } catch {
-    return undefined
-  } finally {
-    await $`rm -rf "${dir}"`.nothrow().quiet()
-  }
-}
-
 export namespace Clipboard {
   export interface Content {
     data: string
     mime: string
-    filename?: string
   }
 
   export async function read(): Promise<Content | undefined> {
@@ -150,30 +56,20 @@ export namespace Clipboard {
     }
 
     if (os === "linux") {
-      if (process.env["WAYLAND_DISPLAY"]) {
-        const wayland = await $`wl-paste -t image/png`.nothrow().arrayBuffer()
-        if (wayland && wayland.byteLength > 0) {
-          return { data: Buffer.from(wayland).toString("base64"), mime: "image/png" }
-        }
+      const wayland = await $`wl-paste -t image/png`.nothrow().arrayBuffer()
+      if (wayland && wayland.byteLength > 0) {
+        return { data: Buffer.from(wayland).toString("base64"), mime: "image/png" }
       }
-      if (process.env["DISPLAY"]) {
-        const x11 = await $`xclip -selection clipboard -t image/png -o`.nothrow().arrayBuffer()
-        if (x11 && x11.byteLength > 0) {
-          return { data: Buffer.from(x11).toString("base64"), mime: "image/png" }
-        }
+      const x11 = await $`xclip -selection clipboard -t image/png -o`.nothrow().arrayBuffer()
+      if (x11 && x11.byteLength > 0) {
+        return { data: Buffer.from(x11).toString("base64"), mime: "image/png" }
       }
     }
 
-    if (process.env["DISPLAY"] || process.env["WAYLAND_DISPLAY"] || os === "darwin" || os === "win32") {
-      const text = await clipboardy.read().catch(() => {})
-      if (text) {
-        return { data: text, mime: "text/plain" }
-      }
+    const text = await clipboardy.read().catch(() => {})
+    if (text) {
+      return { data: text, mime: "text/plain" }
     }
-  }
-
-  export async function upload(renderer: CliRenderer): Promise<Content[] | undefined> {
-    return itermUpload(renderer)
   }
 
   const getCopyMethod = lazy(() => {
