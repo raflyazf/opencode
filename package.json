@@ -71,7 +71,7 @@
     "@tsconfig/bun": "catalog:",
     "husky": "9.1.7",
     "prettier": "3.6.2",
-    "semver": "^7.6.0",
+    "semver": "7.7.4",
     "sst": "3.17.23",
     "turbo": "2.5.6"
   },
@@ -100,10 +100,13 @@
   ],
   "overrides": {
     "@types/bun": "catalog:",
-    "@types/node": "catalog:"
+    "@types/node": "catalog:",
+    "@opentui/core": "0.1.79",
+    "@opentui/solid": "0.1.79"
   },
   "patchedDependencies": {
     "@standard-community/standard-openapi@0.2.9": "patches/@standard-community%2Fstandard-openapi@0.2.9.patch",
-    "@openrouter/ai-sdk-provider@1.5.4": "patches/@openrouter%2Fai-sdk-provider@1.5.4.patch"
+    "@openrouter/ai-sdk-provider@1.5.4": "patches/@openrouter%2Fai-sdk-provider@1.5.4.patch",
+    "@gitlab/gitlab-ai-provider@3.5.0": "patches/@gitlab%2Bgitlab-ai-provider@3.5.0.patch"
   }
 }

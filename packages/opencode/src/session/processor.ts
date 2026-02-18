@@ -9,8 +9,16 @@ import { Bus } from "@/bus"
 import { SessionRetry } from "./retry"
 import { SessionStatus } from "./status"
 import { Plugin } from "@/plugin"
-import type { Provider } from "@/provider/provider"
+import { Provider } from "@/provider/provider"
+import { Auth } from "@/auth"
+import { APICallError } from "ai"
 import { LLM } from "./llm"
+
+function isAuthError(e: unknown): boolean {
+  if (APICallError.isInstance(e) && e.statusCode === 401) return true
+  if (e instanceof Error && e.name === "GitLabError" && e.message.includes("401")) return true
+  return false
+}
 import { Config } from "@/config/config"
 import { SessionCompaction } from "./compaction"
 import { PermissionNext } from "@/permission/next"
@@ -352,6 +360,26 @@ export namespace SessionProcessor {
               error: e,
               stack: JSON.stringify(e.stack),
             })
+
+            if (isAuthError(e)) {
+              const auth = await Auth.get(input.model.providerID)
+              if (auth?.type === "oauth") {
+                log.info("attempting token refresh for 401", { providerID: input.model.providerID })
+                const refreshed = await Provider.refreshAuth(input.model.providerID).catch(() => false)
+                if (refreshed) {
+                  attempt++
+                  SessionStatus.set(input.sessionID, {
+                    type: "retry",
+                    attempt,
+                    message: "Refreshing auth token",
+                    next: Date.now() + SessionRetry.RETRY_INITIAL_DELAY,
+                  })
+                  await SessionRetry.sleep(SessionRetry.RETRY_INITIAL_DELAY, input.abort).catch(() => {})
+                  continue
+                }
+              }
+            }
+
             const error = MessageV2.fromError(e, { providerID: input.model.providerID })
             if (MessageV2.ContextOverflowError.isInstance(error)) {
               // TODO: Handle context overflow error

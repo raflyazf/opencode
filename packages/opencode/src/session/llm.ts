@@ -191,11 +191,15 @@ export namespace LLM {
             toolName: lower,
           }
         }
+        const truncated = failed.toolCall.input.length > 1000 && !failed.toolCall.input.trimEnd().endsWith("}")
+        const error = truncated
+          ? `Tool call JSON was truncated at ${failed.toolCall.input.length} chars (output token limit exceeded). The file content was cut off before the JSON could be completed. You MUST use the "edit" tool to make changes in smaller sections instead of "write". If creating a new file, write a minimal skeleton first with "write", then use multiple "edit" calls to add the remaining content.`
+          : failed.error.message
         return {
           ...failed.toolCall,
           input: JSON.stringify({
             tool: failed.toolCall.toolName,
-            error: failed.error.message,
+            error,
           }),
           toolName: "invalid",
         }

@@ -33037,6 +33037,23 @@
         "cost": { "input": 0, "output": 0 },
         "limit": { "context": 400000, "input": 272000, "output": 128000 }
       },
+      "duo-chat-gpt-5-3-codex": {
+        "id": "duo-chat-gpt-5-3-codex",
+        "name": "Agentic Chat (GPT-5.3 Codex)",
+        "family": "gpt-codex",
+        "attachment": true,
+        "reasoning": true,
+        "tool_call": true,
+        "structured_output": true,
+        "temperature": false,
+        "knowledge": "2025-08-31",
+        "release_date": "2026-02-11",
+        "last_updated": "2026-02-11",
+        "modalities": { "input": ["text", "image", "pdf"], "output": ["text"] },
+        "open_weights": false,
+        "cost": { "input": 0, "output": 0 },
+        "limit": { "context": 400000, "input": 272000, "output": 128000 }
+      },
       "duo-chat-gpt-5-codex": {
         "id": "duo-chat-gpt-5-codex",
         "name": "Agentic Chat (GPT-5 Codex)",

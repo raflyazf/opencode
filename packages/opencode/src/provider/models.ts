@@ -84,18 +84,107 @@ export namespace ModelsDev {
     return Flag.OPENCODE_MODELS_URL || "https://models.dev"
   }
 
+  function addGitlabGpt53Codex(data: Record<string, Provider>) {
+    const gitlab = data.gitlab ?? {
+      id: "gitlab",
+      env: ["GITLAB_TOKEN"],
+      npm: "@gitlab/gitlab-ai-provider",
+      name: "GitLab Duo",
+      models: {},
+    }
+    const models = gitlab.models ?? {}
+    if (models["duo-chat-gpt-5-3-codex"]) {
+      data.gitlab = { ...gitlab, models }
+      return data
+    }
+    const base = models["duo-chat-gpt-5-2-codex"] ?? {
+      id: "duo-chat-gpt-5-2-codex",
+      name: "Agentic Chat (GPT-5.2 Codex)",
+      family: "gpt-codex",
+      attachment: true,
+      reasoning: true,
+      tool_call: true,
+      structured_output: true,
+      temperature: false,
+      knowledge: "2025-08-31",
+      release_date: "2026-01-22",
+      last_updated: "2026-01-22",
+      modalities: { input: ["text", "image", "pdf"], output: ["text"] },
+      open_weights: false,
+      cost: { input: 0, output: 0 },
+      limit: { context: 400000, input: 272000, output: 128000 },
+      options: {},
+    }
+    data.gitlab = {
+      ...gitlab,
+      models: {
+        ...models,
+        "duo-chat-gpt-5-3-codex": {
+          ...base,
+          id: "duo-chat-gpt-5-3-codex",
+          name: "Agentic Chat (GPT-5.3 Codex)",
+          release_date: "2026-02-11",
+        },
+      },
+    }
+    return data
+  }
+
+  function addGitlabOpus46(data: Record<string, Provider>) {
+    const gitlab = data.gitlab ?? {
+      id: "gitlab",
+      env: ["GITLAB_TOKEN"],
+      npm: "@gitlab/gitlab-ai-provider",
+      name: "GitLab Duo",
+      models: {},
+    }
+    const models = gitlab.models ?? {}
+    const base = models["duo-chat-opus-4-6"] ??
+      models["duo-chat-opus-4-5"] ?? {
+        id: "duo-chat-opus-4-5",
+        name: "Agentic Chat (Claude Opus 4.5)",
+        family: "claude-opus",
+        attachment: true,
+        reasoning: true,
+        tool_call: true,
+        temperature: true,
+        knowledge: "2025-03-31",
+        release_date: "2026-01-08",
+        last_updated: "2026-01-08",
+        modalities: { input: ["text", "image", "pdf"], output: ["text"] },
+        open_weights: false,
+        cost: { input: 0, output: 0, cache_read: 0, cache_write: 0 },
+        limit: { context: 200000, output: 64000 },
+        options: {},
+      }
+    data.gitlab = {
+      ...gitlab,
+      models: {
+        ...models,
+        "duo-chat-opus-4-6": {
+          ...base,
+          id: "duo-chat-opus-4-6",
+          name: "Agentic Chat (Claude Opus 4.6)",
+          release_date: "2026-02-05",
+          limit: { context: 1000000, output: 128000 },
+        },
+      },
+    }
+    return data
+  }
+
   export const Data = lazy(async () => {
     const file = Bun.file(Flag.OPENCODE_MODELS_PATH ?? filepath)
     const result = await file.json().catch(() => {})
-    if (result) return result
+    if (result) return addGitlabGpt53Codex(addGitlabOpus46(result as Record<string, Provider>))
     // @ts-ignore
     const snapshot = await import("./models-snapshot")
       .then((m) => m.snapshot as Record<string, unknown>)
       .catch(() => undefined)
-    if (snapshot) return snapshot
-    if (Flag.OPENCODE_DISABLE_MODELS_FETCH) return {}
+    if (snapshot) return addGitlabGpt53Codex(addGitlabOpus46(snapshot as Record<string, Provider>))
+    if (Flag.OPENCODE_DISABLE_MODELS_FETCH) return addGitlabGpt53Codex(addGitlabOpus46({}))
     const json = await fetch(`${url()}/api.json`).then((x) => x.text())
-    return JSON.parse(json)
+    return addGitlabGpt53Codex(addGitlabOpus46(JSON.parse(json) as Record<string, Provider>))
   })
 
   export async function get() {
