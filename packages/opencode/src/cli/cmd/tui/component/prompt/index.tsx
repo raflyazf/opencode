@@ -1,6 +1,8 @@
 import { BoxRenderable, TextareaRenderable, MouseEvent, PasteEvent, t, dim, fg } from "@opentui/core"
 import { createEffect, createMemo, type JSX, onMount, createSignal, onCleanup, on, Show, Switch, Match } from "solid-js"
-import "opentui-spinner/solid"
+import { SpinnerRenderable } from "opentui-spinner"
+import { extend } from "@opentui/solid"
+extend({ spinner: SpinnerRenderable })
 import { useLocal } from "@tui/context/local"
 import { useTheme } from "@tui/context/theme"
 import { EmptyBorder } from "@tui/component/border"
@@ -201,10 +203,17 @@ export function Prompt(props: PromptProps) {
           const content = await Clipboard.read()
           if (content?.mime.startsWith("image/")) {
             await pasteImage({
-              filename: "clipboard",
+              filename: content.filename ?? "clipboard",
               mime: content.mime,
               content: content.data,
             })
+            return
+          }
+          const uploaded = await Clipboard.upload(renderer)
+          if (uploaded) {
+            for (const file of uploaded) {
+              await pasteImage({ filename: file.filename ?? "upload", mime: file.mime, content: file.data })
+            }
           }
         },
       },
@@ -834,22 +843,25 @@ export function Prompt(props: PromptProps) {
                   e.preventDefault()
                   return
                 }
-                // Handle clipboard paste (Ctrl+V) - check for images first on Windows
-                // This is needed because Windows terminal doesn't properly send image data
-                // through bracketed paste, so we need to intercept the keypress and
-                // directly read from clipboard before the terminal handles it
                 if (keybind.match("input_paste", e)) {
                   const content = await Clipboard.read()
                   if (content?.mime.startsWith("image/")) {
                     e.preventDefault()
                     await pasteImage({
-                      filename: "clipboard",
+                      filename: content.filename ?? "clipboard",
                       mime: content.mime,
                       content: content.data,
                     })
                     return
                   }
-                  // If no image, let the default paste behavior continue
+                  const uploaded = await Clipboard.upload(renderer)
+                  if (uploaded && uploaded.length > 0) {
+                    e.preventDefault()
+                    for (const file of uploaded) {
+                      await pasteImage({ filename: file.filename ?? "upload", mime: file.mime, content: file.data })
+                    }
+                    return
+                  }
                 }
                 if (keybind.match("input_clear", e) && store.prompt.input !== "") {
                   input.clear()

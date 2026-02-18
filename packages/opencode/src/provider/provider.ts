@@ -38,9 +38,131 @@ import { createGateway } from "@ai-sdk/gateway"
 import { createTogetherAI } from "@ai-sdk/togetherai"
 import { createPerplexity } from "@ai-sdk/perplexity"
 import { createVercel } from "@ai-sdk/vercel"
-import { createGitLab, VERSION as GITLAB_PROVIDER_VERSION } from "@gitlab/gitlab-ai-provider"
+import {
+  createGitLab,
+  VERSION as GITLAB_PROVIDER_VERSION,
+  MODEL_MAPPINGS,
+  GitLabAnthropicLanguageModel,
+  GitLabOpenAILanguageModel,
+} from "@gitlab/gitlab-ai-provider"
 import { ProviderTransform } from "./transform"
 import { Installation } from "../installation"
+
+if (!MODEL_MAPPINGS["duo-chat-gpt-5-3-codex"]) {
+  ;(MODEL_MAPPINGS as Record<string, unknown>)["duo-chat-gpt-5-3-codex"] = {
+    provider: "openai",
+    model: "gpt-5.3-codex",
+    openaiApiType: "responses",
+  }
+}
+
+function toBase64(data: unknown): string {
+  if (typeof data === "string") {
+    if (data.startsWith("data:")) {
+      const match = data.match(/^data:[^;]+;base64,(.*)$/)
+      if (match) return match[1]
+    }
+    return data
+  }
+  if (data instanceof Uint8Array) return Buffer.from(data).toString("base64")
+  if (data instanceof ArrayBuffer) return Buffer.from(data).toString("base64")
+  return String(data)
+}
+
+function patchGitLabImageSupport(model: any, modelID: string): void {
+  const mapping = MODEL_MAPPINGS[modelID] as { provider: string } | undefined
+  if (!mapping) return
+
+  if (model instanceof GitLabAnthropicLanguageModel) {
+    const m = model as any
+    const original = m.convertPrompt.bind(m)
+    m.convertPrompt = (prompt: any[]) => {
+      const result = original(prompt)
+      const userFiles: any[][] = []
+      for (const msg of prompt) {
+        if (msg.role !== "user" || !Array.isArray(msg.content)) continue
+        userFiles.push(
+          msg.content.filter(
+            (p: any) => p.type === "file" && (p.mediaType?.startsWith("image/") || p.mediaType === "application/pdf"),
+          ),
+        )
+      }
+      let idx = 0
+      for (const rm of result.messages) {
+        if (rm.role !== "user" || !Array.isArray(rm.content)) continue
+        const isToolResult = rm.content.some((c: any) => c.type === "tool_result")
+        if (isToolResult) continue
+        const files = userFiles[idx++]
+        if (!files?.length) continue
+        for (const part of files) {
+          const mime = part.mediaType || "image/png"
+          rm.content.push(
+            mime === "application/pdf"
+              ? { type: "document", source: { type: "base64", media_type: mime, data: toBase64(part.data) } }
+              : { type: "image", source: { type: "base64", media_type: mime, data: toBase64(part.data) } },
+          )
+        }
+      }
+      return result
+    }
+  } else if (model instanceof GitLabOpenAILanguageModel) {
+    const m = model as any
+    const originalChat = m.convertPrompt.bind(m)
+    m.convertPrompt = (prompt: any[]) => {
+      const messages = originalChat(prompt)
+      let msgIdx = 0
+      for (const msg of prompt) {
+        if (msg.role !== "user" || !Array.isArray(msg.content)) continue
+        const files = msg.content.filter((p: any) => p.type === "file" && p.mediaType?.startsWith("image/"))
+        if (files.length === 0) {
+          msgIdx++
+          continue
+        }
+        const target = messages.find((r: any, i: number) => i >= msgIdx && r.role === "user")
+        if (!target) continue
+        const parts: any[] = []
+        if (typeof target.content === "string") {
+          parts.push({ type: "text", text: target.content })
+        }
+        for (const f of files) {
+          const b64 = toBase64(f.data)
+          parts.push({
+            type: "image_url",
+            image_url: { url: `data:${f.mediaType};base64,${b64}` },
+          })
+        }
+        target.content = parts
+        msgIdx++
+      }
+      return messages
+    }
+
+    const originalResponses = m.convertPromptForResponses.bind(m)
+    m.convertPromptForResponses = (prompt: any[]) => {
+      const items = originalResponses(prompt)
+      let itemIdx = 0
+      for (const msg of prompt) {
+        if (msg.role !== "user" || !Array.isArray(msg.content)) continue
+        const files = msg.content.filter((p: any) => p.type === "file" && p.mediaType?.startsWith("image/"))
+        if (files.length === 0) {
+          itemIdx++
+          continue
+        }
+        const target = items.find((r: any, i: number) => i >= itemIdx && r.role === "user" && r.type === "message")
+        if (!target) continue
+        for (const f of files) {
+          const b64 = toBase64(f.data)
+          target.content.push({
+            type: "input_image",
+            image_url: `data:${f.mediaType};base64,${b64}`,
+          })
+        }
+        itemIdx++
+      }
+      return items
+    }
+  }
+}
 
 export namespace Provider {
   const log = Log.create({ service: "provider" })
@@ -90,6 +212,7 @@ export namespace Provider {
     "@ai-sdk/google-vertex/anthropic": createVertexAnthropic,
     "@ai-sdk/openai": createOpenAI,
     "@ai-sdk/openai-compatible": createOpenAICompatible,
+    // @ts-ignore (Provider typing mismatch)
     "@openrouter/ai-sdk-provider": createOpenRouter,
     "@ai-sdk/xai": createXai,
     "@ai-sdk/mistral": createMistral,
@@ -496,14 +619,18 @@ export namespace Provider {
           },
         },
         async getModel(sdk: ReturnType<typeof createGitLab>, modelID: string) {
-          return sdk.agenticChat(modelID, {
-            aiGatewayHeaders,
+          const headers = { ...aiGatewayHeaders }
+          if (modelID === "duo-chat-opus-4-6") headers["anthropic-beta"] = "context-1m-2025-08-07"
+          const language = sdk.agenticChat(modelID, {
+            aiGatewayHeaders: headers,
             featureFlags: {
               duo_agent_platform_agentic_chat: true,
               duo_agent_platform: true,
               ...(providerConfig?.options?.featureFlags || {}),
             },
           })
+          patchGitLabImageSupport(language, modelID)
+          return language
         },
       }
     },
@@ -1147,6 +1274,44 @@ export namespace Provider {
 
   export async function getProvider(providerID: string) {
     return state().then((s) => s.providers[providerID])
+  }
+
+  export async function invalidateProvider(providerID: string) {
+    const s = await state()
+    for (const [key] of s.models) {
+      if (key.startsWith(providerID + "/")) s.models.delete(key)
+    }
+    for (const [key] of s.sdk) {
+      s.sdk.delete(key)
+    }
+  }
+
+  export async function refreshAuth(providerID: string) {
+    const s = await state()
+    const provider = s.providers[providerID]
+    if (!provider) return false
+
+    for (const plugin of await Plugin.list()) {
+      if (!plugin.auth) continue
+      if (plugin.auth.provider !== providerID) continue
+      if (!plugin.auth.loader) continue
+      const auth = await Auth.get(providerID)
+      if (!auth || auth.type !== "oauth") return false
+      const options = await plugin.auth.loader(() => Auth.get(providerID) as any, provider)
+      if (!options) return false
+      provider.options = { ...provider.options, ...options }
+      break
+    }
+
+    const loader = CUSTOM_LOADERS[providerID]
+    if (loader) {
+      const result = await loader(provider)
+      if (result?.options) provider.options = { ...provider.options, ...result.options }
+    }
+
+    await invalidateProvider(providerID)
+    log.info("refreshed auth", { providerID })
+    return true
   }
 
   export async function getModel(providerID: string, modelID: string) {
